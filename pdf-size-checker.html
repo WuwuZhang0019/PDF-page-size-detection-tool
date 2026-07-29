@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PDF 图幅批量检测工具</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: #1e1e1e; color: #d4d4d4; min-height: 100vh;
+    display: flex; flex-direction: column; align-items: center;
+    padding: 40px 20px; line-height: 1.5;
+  }
+  h1 { font-size: 20px; font-weight: 600; color: #fff; margin-bottom: 6px; }
+  .sub { font-size: 12px; color: #888; margin-bottom: 28px; }
+  #drop {
+    width: 100%; max-width: 860px; padding: 44px 20px;
+    border: 1.5px dashed #444; border-radius: 10px;
+    text-align: center; transition: .15s;
+    color: #999; font-size: 14px; background: #252526;
+  }
+  #drop.over { border-color: #007acc; color: #ccc; background: #2a2d2e; }
+  #drop .btns { margin-top: 14px; }
+  .btn {
+    display: inline-block; padding: 6px 18px; margin: 0 6px;
+    border: 1px solid #0e639c; border-radius: 5px; cursor: pointer;
+    background: #0e639c; color: #fff; font-size: 13px;
+  }
+  .btn.ghost { background: transparent; color: #4ec9b0; border-color: #4ec9b055; }
+  .btn:hover { filter: brightness(1.15); }
+  #results { width: 100%; max-width: 860px; margin-top: 26px; }
+  .group { margin-bottom: 26px; }
+  .ghead {
+    display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px;
+    padding: 8px 12px; background: #2d2d30; border-radius: 8px 8px 0 0;
+    border-bottom: 1px solid #007acc55;
+  }
+  .gname { font-size: 14px; font-weight: 600; color: #4ec9b0; }
+  .gstat { font-size: 12px; color: #888; }
+  .chip {
+    display: inline-block; padding: 0 7px; border-radius: 4px;
+    font-size: 11px; font-weight: 600; margin-right: 4px;
+    background: #0e639c33; color: #9cdcfe; border: 1px solid #0e639c66;
+  }
+  .chip.custom { background: #5a5a5a33; color: #aaa; border-color: #5a5a5a66; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { padding: 7px 12px; text-align: left; border-bottom: 1px solid #2a2a2a; }
+  th { color: #777; font-weight: 500; font-size: 12px; background: #252526; }
+  td { color: #d4d4d4; background: #1e1e1e; }
+  .badge {
+    display: inline-block; padding: 1px 8px; border-radius: 4px;
+    font-size: 12px; font-weight: 600; background: #0e639c; color: #fff;
+  }
+  .badge.custom { background: #5a5a5a; }
+  .warn { color: #cca700; font-size: 12px; }
+  .fname { color: #ce9178; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #summary {
+    margin-top: 8px; padding: 12px; font-size: 13px;
+    background: #252526; border-radius: 8px; border: 1px solid #333; display: none;
+  }
+  #summary b { color: #9cdcfe; }
+  .spin { color: #888; font-size: 13px; margin-top: 20px; }
+  input[type=file] { display: none; }
+</style>
+</head>
+<body>
+  <h1>PDF 图幅批量检测</h1>
+  <div class="sub">拖入总文件夹，按子文件夹分组统计 · 不打开 PDF，读取 MediaBox 元数据 · 纯本地运行</div>
+
+  <div id="drop">
+    把<b style="color:#4ec9b0">总文件夹</b>拖到这里（自动遍历所有子文件夹），或拖入多个 PDF
+    <div class="btns">
+      <span class="btn" id="pickDir">选择文件夹</span>
+      <span class="btn ghost" id="pickFiles">选择文件</span>
+    </div>
+    <input type="file" id="dirInput" webkitdirectory>
+    <input type="file" id="fileInput" accept=".pdf" multiple>
+  </div>
+
+  <div id="results"></div>
+  <div id="summary"></div>
+
+<script>
+const drop = document.getElementById('drop');
+const dirInput = document.getElementById('dirInput');
+const fileInput = document.getElementById('fileInput');
+const results = document.getElementById('results');
+const summary = document.getElementById('summary');
+
+const SIZES = [
+  { name: 'A0', w: 841, h: 1189 }, { name: 'A1', w: 594, h: 841 },
+  { name: 'A2', w: 420, h: 594 },  { name: 'A3', w: 297, h: 420 },
+  { name: 'A4', w: 210, h: 297 },  { name: 'A5', w: 148, h: 210 },
+];
+function tol(len) { return Math.max(3, len * 0.005); }
+const EXT_LABELS = [[1.25, '+1/4'], [1.5, '+1/2'], [1.75, '+3/4']];
+
+document.getElementById('pickDir').onclick = e => { e.stopPropagation(); dirInput.click(); };
+document.getElementById('pickFiles').onclick = e => { e.stopPropagation(); fileInput.click(); };
+drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = async e => {
+  e.preventDefault(); drop.classList.remove('over');
+  const items = [...(e.dataTransfer.items || [])];
+  const entries = items.map(it => it.webkitGetAsEntry && it.webkitGetAsEntry()).filter(Boolean);
+  if (entries.length) {
+    showSpinner('正在遍历文件夹…');
+    const list = [];
+    for (const en of entries) await walkEntry(en, list);
+    processList(list);
+  } else {
+    const files = [...e.dataTransfer.files].map(f => ({ file: f, rel: f.name }));
+    processList(files);
+  }
+};
+dirInput.onchange = () => {
+  const list = [...dirInput.files].map(f => ({ file: f, rel: f.webkitRelativePath || f.name }));
+  processList(list);
+  dirInput.value = '';
+};
+fileInput.onchange = () => {
+  const list = [...fileInput.files].map(f => ({ file: f, rel: f.name }));
+  processList(list);
+  fileInput.value = '';
+};
+
+// 递归遍历拖入的文件夹条目
+async function walkEntry(entry, list) {
+  if (entry.isFile) {
+    const file = await new Promise((res, rej) => entry.file(res, rej));
+    list.push({ file, rel: entry.fullPath.replace(/^\//, '') });
+  } else if (entry.isDirectory) {
+    const reader = entry.createReader();
+    let batch;
+    do {  // readEntries 每次最多 100 条，必须循环读完
+      batch = await new Promise((res, rej) => reader.readEntries(res, rej));
+      for (const en of batch) await walkEntry(en, list);
+    } while (batch.length > 0);
+  }
+}
+
+function matchSize(w, h) {
+  const sw = Math.min(w, h), sh = Math.max(w, h);
+  for (const s of SIZES) {
+    if (Math.abs(sw - s.w) <= tol(s.w) && Math.abs(sh - s.h) <= tol(s.h)) return s.name;
+  }
+  for (const s of SIZES) {
+    if (Math.abs(sw - s.w) > tol(s.w) || sh <= s.h) continue;
+    const ratio = sh / s.h;
+    for (const [r, label] of EXT_LABELS) {
+      if (Math.abs(sh - s.h * r) <= tol(s.h * r)) return s.name + label;
+    }
+    if (ratio >= 1.9 && Math.abs(ratio - Math.round(ratio)) < 0.03) {
+      return s.name + '×' + Math.round(ratio);
+    }
+  }
+  return '自定义';
+}
+
+async function analyzeFile(f) {
+  const buf = await f.arrayBuffer();
+  const text = new TextDecoder('latin1').decode(new Uint8Array(buf));
+  const pageCount = (text.match(/\/Type\s*\/Page(?![a-zA-Z])/g) || []).length;
+  const boxes = [];
+  const re = /\/MediaBox\s*\[\s*([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s*\]/g;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    const w = Math.abs(parseFloat(m[3]) - parseFloat(m[1]));
+    const h = Math.abs(parseFloat(m[4]) - parseFloat(m[2]));
+    if (w > 0 && h > 0) boxes.push({ w, h });
+  }
+  if (!boxes.length) {
+    return { pageCount, error: '未找到 MediaBox（对象被压缩，需 pypdf 解析）' };
+  }
+  const key = b => `${b.w.toFixed(0)}x${b.h.toFixed(0)}`;
+  const freq = {};
+  boxes.forEach(b => freq[key(b)] = (freq[key(b)] || 0) + 1);
+  const mainKey = Object.keys(freq).sort((a, b) => freq[b] - freq[a])[0];
+  const main = boxes.find(b => key(b) === mainKey);
+  let wmm = main.w * 25.4 / 72, hmm = main.h * 25.4 / 72;
+  const rotM = text.match(/\/Rotate\s+(\d+)/);
+  const rot = rotM ? parseInt(rotM[1]) : 0;
+  if (rot === 90 || rot === 270) [wmm, hmm] = [hmm, wmm];
+  return {
+    pageCount: pageCount || boxes.length,
+    wmm, hmm,
+    size: matchSize(wmm, hmm),
+    orient: wmm > hmm ? '横' : '纵',
+    variants: Object.keys(freq).length,
+    rot,
+  };
+}
+
+// 分组：rel = "总文件夹/子文件夹/xxx.pdf" → 取第二段；直接在根目录的归入「(根目录)」
+function groupOf(rel) {
+  const parts = rel.split('/');
+  if (parts.length >= 3) return parts[1];
+  return '(根目录)';
+}
+
+// 图幅排序权重：A0→A5，加长排在其基础图幅后
+function sizeRank(s) {
+  const base = 'A0A1A2A3A4A5'.indexOf(s.replace(/[^A0-9]/g, '').slice(0, 2));
+  const i = SIZES.findIndex(x => x.name === s.slice(0, 2));
+  const ext = s.length > 2 ? 0.5 : 0;
+  return (i === -1 ? 99 : i) + ext;
+}
+
+function showSpinner(msg) {
+  results.innerHTML = `<div class="spin">${msg}</div>`;
+  summary.style.display = 'none';
+}
+
+async function processList(list) {
+  const pdfs = list.filter(x => /\.pdf$/i.test(x.file.name));
+  if (!pdfs.length) { showSpinner('未发现 PDF 文件'); return; }
+
+  // 按子文件夹分组
+  const groups = {};
+  pdfs.forEach(x => {
+    const g = groupOf(x.rel);
+    (groups[g] = groups[g] || []).push(x);
+  });
+  const gnames = Object.keys(groups).sort((a, b) => a.localeCompare(b, 'zh', { numeric: true }));
+
+  showSpinner(`正在分析 ${pdfs.length} 个 PDF（${gnames.length} 个文件夹）…`);
+  results.innerHTML = '';
+
+  let totalFiles = 0, totalPages = 0;
+  const totalDist = {};
+
+  for (const g of gnames) {
+    const files = groups[g].sort((a, b) => a.file.name.localeCompare(b.file.name, 'zh', { numeric: true }));
+    const dist = {};
+    let pages = 0;
+    const rows = [];
+
+    for (const { file } of files) {
+      let r;
+      try { r = await analyzeFile(file); }
+      catch (err) { r = { error: '读取失败: ' + err.message }; }
+
+      if (r.error) {
+        rows.push(`<tr><td class="fname" title="${file.name}">${file.name}</td>
+          <td>—</td><td>—</td><td>—</td><td>—</td><td class="warn">${r.error}</td></tr>`);
+      } else {
+        pages += r.pageCount;
+        dist[r.size] = (dist[r.size] || 0) + 1;
+        totalDist[r.size] = (totalDist[r.size] || 0) + 1;
+        const multi = r.variants > 1 ? `<span class="warn">含${r.variants}种尺寸</span> ` : '';
+        const rotNote = r.rot ? `<span class="warn">旋转${r.rot}°</span>` : '';
+        rows.push(`<tr>
+          <td class="fname" title="${file.name}">${file.name}</td>
+          <td>${r.pageCount}</td>
+          <td>${r.wmm.toFixed(1)} × ${r.hmm.toFixed(1)}</td>
+          <td><span class="badge ${r.size === '自定义' ? 'custom' : ''}">${r.size}</span></td>
+          <td>${r.orient}</td><td>${multi}${rotNote}</td></tr>`);
+      }
+    }
+
+    totalFiles += files.length;
+    totalPages += pages;
+
+    const chips = Object.keys(dist).sort((a, b) => sizeRank(a) - sizeRank(b))
+      .map(s => `<span class="chip ${s === '自定义' ? 'custom' : ''}">${s} × ${dist[s]}</span>`).join('');
+
+    const section = document.createElement('div');
+    section.className = 'group';
+    section.innerHTML = `
+      <div class="ghead">
+        <span class="gname">📁 ${g}</span>
+        <span class="gstat">${files.length} 个文件 · ${pages} 页</span>
+        <span>${chips}</span>
+      </div>
+      <table>
+        <thead><tr><th>文件名</th><th>页数</th><th>宽 × 高 (mm)</th><th>图幅</th><th>方向</th><th>备注</th></tr></thead>
+        <tbody>${rows.join('')}</tbody>
+      </table>`;
+    results.appendChild(section);
+  }
+
+  const totalChips = Object.keys(totalDist).sort((a, b) => sizeRank(a) - sizeRank(b))
+    .map(s => `<span class="chip ${s === '自定义' ? 'custom' : ''}">${s} × ${totalDist[s]}</span>`).join(' ');
+  summary.style.display = 'block';
+  summary.innerHTML = `<b>总计</b>：${gnames.length} 个文件夹 · ${totalFiles} 个 PDF · ${totalPages} 页<br>${totalChips}`;
+}
+</script>
+</body>
+</html>
