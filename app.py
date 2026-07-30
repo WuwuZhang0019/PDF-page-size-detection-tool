@@ -371,6 +371,8 @@ def run_gui(selftest=None):
             ttk.Button(top, text='清空', command=self.clear).pack(side='left', padx=(8, 0))
             ttk.Label(top, text='文件夹默认收起，点 + 展开复核文件明细',
                       foreground='#888').pack(side='left', padx=(16, 0))
+            ttk.Label(top, text='作者：张裕锋  日期：2026-07-29',
+                      foreground='#666', anchor='e').pack(side='right', padx=(16, 0))
 
             wrap = ttk.Frame(self)
             wrap.pack(fill='both', expand=True, padx=10, pady=(0, 4))
