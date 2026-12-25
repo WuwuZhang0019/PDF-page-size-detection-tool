@@ -5,6 +5,7 @@ dist/
 __pycache__/
 *.py[cod]
 *.spec
+!PDF图幅检测工具.spec
 *.log
 *.err
 *.tmp

@@ -1,0 +1,4 @@
+pypdf>=4.0.0
+# 可选依赖：
+# tkinterdnd2>=0.3.0   # 启用桌面版拖拽文件夹/文件支持
+# pyinstaller>=6.0.0   # 打包 Windows 可执行文件
